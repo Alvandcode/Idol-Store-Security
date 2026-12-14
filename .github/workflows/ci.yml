@@ -19,7 +19,7 @@ jobs:
         with:
           repository: Alvandcode/ALVAND-Security-Engine
           ref: main
-          path: ../ALVAND-Security-Engine
+          path: ALVAND-Security-Engine
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -27,7 +27,7 @@ jobs:
       - name: Install engine and adapter
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ../ALVAND-Security-Engine/core/python
+          python -m pip install -e ALVAND-Security-Engine/core/python
           python -m pip install -e ".[dev]"
       - name: Run adapter tests
         run: python -m pytest -q
