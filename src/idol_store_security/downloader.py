@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +23,48 @@ class DownloadError(Exception):
 
 class SizeLimitExceeded(DownloadError):
     """The resource exceeds the configured maximum size."""
+
+
+_ALLOWED_GITHUB_HOSTS = frozenset({
+    "api.github.com",
+    "github.com",
+    "codeload.github.com",
+    "release-assets.githubusercontent.com",
+    "objects.githubusercontent.com",
+})
+
+
+def validate_github_url(url: str, *, api_only: bool = False) -> str:
+    """Reject non-GitHub destinations before a request or redirect is followed."""
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        port = parsed.port
+    except ValueError as exc:
+        raise DownloadError("malformed GitHub URL") from exc
+    host = (parsed.hostname or "").lower()
+    allowed = {"api.github.com"} if api_only else _ALLOWED_GITHUB_HOSTS
+    if (
+        parsed.scheme != "https"
+        or host not in allowed
+        or parsed.username is not None
+        or parsed.password is not None
+        or port not in (None, 443)
+        or parsed.fragment
+    ):
+        raise DownloadError(f"blocked non-GitHub URL: {host or 'invalid host'}")
+    return url
+
+
+class _SafeGitHubRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Revalidate every redirect so GitHub links cannot become an SSRF vector."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        validate_github_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _github_opener():
+    return urllib.request.build_opener(_SafeGitHubRedirectHandler())
 
 
 @dataclass
@@ -42,9 +85,10 @@ def fetch_to_file(url: str, dest_dir: Path, limits: DownloadLimits) -> tuple[Pat
     name = Path(url.split("?")[0]).name or "downloaded-file"
     dest = dest_dir / name
 
+    validate_github_url(url)
     req = urllib.request.Request(url, headers={"User-Agent": "alvand-idol-store-security"})
     try:
-        with urllib.request.urlopen(req, timeout=limits.timeout_s) as resp:
+        with _github_opener().open(req, timeout=limits.timeout_s) as resp:
             declared = resp.headers.get("Content-Length")
             if declared and int(declared) > limits.max_size_bytes:
                 raise SizeLimitExceeded(
@@ -79,11 +123,12 @@ def fetch_to_file(url: str, dest_dir: Path, limits: DownloadLimits) -> tuple[Pat
 
 def get_json(url: str, timeout_s: int = 30) -> dict:
     """GET a JSON document (GitHub API). Raises DownloadError on failure."""
+    validate_github_url(url, api_only=True)
     req = urllib.request.Request(
         url, headers={"User-Agent": "alvand-idol-store-security", "Accept": "application/vnd.github+json"}
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        with _github_opener().open(req, timeout=timeout_s) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except (urllib.error.URLError, OSError, json.JSONDecodeError, TimeoutError) as exc:
         raise DownloadError(f"request failed for {url}: {exc}") from exc
