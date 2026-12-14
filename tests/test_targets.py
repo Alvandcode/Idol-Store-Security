@@ -70,6 +70,31 @@ def _fake_fetch_for(files: dict[str, bytes]):
     return fetch
 
 
+def test_download_url_allowlist_accepts_official_release_hosts():
+    assert downloader.validate_github_url("https://release-assets.githubusercontent.com/asset.apk")
+    assert downloader.validate_github_url("https://objects.githubusercontent.com/asset.apk")
+
+
+@pytest.mark.parametrize("url", [
+    "http://release-assets.githubusercontent.com/asset.apk",
+    "https://example.com/asset.apk",
+    "https://user:pass@github.com/owner/repo",
+    "https://github.com:444/owner/repo",
+    "https://api.github.com.evil.example/repos/owner/repo",
+])
+def test_download_url_allowlist_rejects_untrusted_hosts(url):
+    with pytest.raises(downloader.DownloadError):
+        downloader.validate_github_url(url)
+
+
+def test_api_json_only_accepts_github_api_host():
+    with pytest.raises(downloader.DownloadError):
+        downloader.validate_github_url(
+            "https://release-assets.githubusercontent.com/releases",
+            api_only=True,
+        )
+
+
 def test_scan_github_release_picks_apk_asset(patched_network, tmp_path: Path):
     result = targets.scan_github_release(
         "owner/repo", Config(), work_dir=tmp_path / "dl"
