@@ -87,4 +87,4 @@ item and is honestly reported as unavailable until integrated.
 
 ## License
 
-GPL-3.0 — see [LICENSE](LICENSE).
+GPL-3.0-only — see [LICENSE](LICENSE).
